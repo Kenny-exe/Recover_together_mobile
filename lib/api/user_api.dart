@@ -16,6 +16,9 @@ class UserApi {
     required String name,
     required String email,
     String? timezone,
+    String? currentPassword,
+    String? sobrietyStartDate,
+    bool? clearSobrietyStartDate,
   }) async {
     try {
       final res = await _dio.put<Map<String, dynamic>>(
@@ -24,6 +27,11 @@ class UserApi {
           'name': name,
           'email': email,
           if (timezone != null && timezone.isNotEmpty) 'timezone': timezone,
+          if (currentPassword != null && currentPassword.isNotEmpty)
+            'currentPassword': currentPassword,
+          if (sobrietyStartDate != null && sobrietyStartDate.isNotEmpty)
+            'sobrietyStartDate': sobrietyStartDate,
+          if (clearSobrietyStartDate == true) 'clearSobrietyStartDate': true,
         },
       );
       return UserResponse.fromJson(res.data!);

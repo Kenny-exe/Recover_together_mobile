@@ -77,4 +77,36 @@ class AuthApi {
       throw ApiException.fromDio(e);
     }
   }
+
+  /// POST /auth/forgot-password — public, enumeration-safe password reset request.
+  Future<String> forgotPassword({required String email}) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/auth/forgot-password',
+        data: {'email': email},
+      );
+      return res.data?['message'] as String? ??
+          'If an account exists, a reset code has been sent.';
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
+  /// POST /auth/reset-password — public, consumes a reset token and updates
+  /// the password.
+  Future<String> resetPassword({
+    required String token,
+    required String newPassword,
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/auth/reset-password',
+        data: {'token': token, 'newPassword': newPassword},
+      );
+      return res.data?['message'] as String? ??
+          'Password reset successfully. Please log in.';
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
 }

@@ -3,6 +3,8 @@ import 'package:provider/provider.dart';
 
 import '../api/dto.dart';
 import '../api/notification_api.dart';
+import '../theme/app_theme.dart';
+import '../widgets/app_widgets.dart';
 
 /// The NotificationType wire names, in display order. SOS_ALERT is always on
 /// per the contract (disabling it is a 400).
@@ -15,6 +17,10 @@ const _notificationTypes = <(String, String)>[
   ('PARTNER_ACHIEVEMENT', 'Partner achievements'),
   ('DAILY_CHECKIN_REMINDER', 'Daily check-in reminders'),
   ('SUPPORT_REQUEST', 'Support requests'),
+  ('SUPPORT_ACKNOWLEDGED', 'Support acknowledged'),
+  ('PARTNER_REQUEST_RECEIVED', 'Partner requests'),
+  ('PARTNER_REQUEST_ACCEPTED', 'Partner accepted'),
+  ('PARTNER_UNPAIRED', 'Partner unpaired'),
 ];
 
 TimeOfDay? _parseHm(String? value) {
@@ -30,9 +36,9 @@ String _formatHm(TimeOfDay time) =>
     '${time.hour.toString().padLeft(2, '0')}:'
     '${time.minute.toString().padLeft(2, '0')}';
 
-/// Delivery preferences (GET/PUT /notifications/preferences): the global push
-/// switch, optional quiet hours on the user's local clock, and per-type push
-/// toggles. Push only gates FCM — in-app notifications and SSE always arrive.
+/// Delivery preferences (GET/PUT /notifications/preferences): global push
+/// switch, discreet lock-screen mode, optional quiet hours on the user's local
+/// clock, and per-type push toggles.
 class NotificationPrefsScreen extends StatefulWidget {
   const NotificationPrefsScreen({super.key});
 
@@ -46,6 +52,7 @@ class _NotificationPrefsScreenState extends State<NotificationPrefsScreen> {
   String? _error;
 
   bool _pushEnabled = true;
+  bool? _discreetEnabled;
   bool _quietEnabled = false;
   TimeOfDay? _quietStart;
   TimeOfDay? _quietEnd;
@@ -71,10 +78,10 @@ class _NotificationPrefsScreenState extends State<NotificationPrefsScreen> {
       if (!mounted) return;
       setState(() {
         _pushEnabled = prefs.pushNotificationsEnabled ?? true;
+        _discreetEnabled = prefs.discreetNotifications;
         _quietEnabled = prefs.quietHoursEnabled ?? false;
         _quietStart = _parseHm(prefs.quietHoursStart);
         _quietEnd = _parseHm(prefs.quietHoursEnd);
-        // Keep unknown types so a future backend never loses them on save.
         _typePrefs = {...?prefs.typePreferences};
         _loading = false;
         _dirty = false;
@@ -125,18 +132,21 @@ class _NotificationPrefsScreenState extends State<NotificationPrefsScreen> {
       final saved = await context.read<NotificationApi>().updatePreferences(
             NotificationPreferences(
               pushNotificationsEnabled: _pushEnabled,
+              discreetNotifications: _discreetEnabled,
               quietHoursEnabled: _quietEnabled,
-              quietHoursStart:
-                  _quietEnabled && _quietStart != null ? _formatHm(_quietStart!) : null,
-              quietHoursEnd:
-                  _quietEnabled && _quietEnd != null ? _formatHm(_quietEnd!) : null,
+              quietHoursStart: _quietEnabled && _quietStart != null
+                  ? _formatHm(_quietStart!)
+                  : null,
+              quietHoursEnd: _quietEnabled && _quietEnd != null
+                  ? _formatHm(_quietEnd!)
+                  : null,
               typePreferences: _typePrefs,
             ),
           );
       if (!mounted) return;
-      // Re-sync from the authoritative server response.
       setState(() {
         _pushEnabled = saved.pushNotificationsEnabled ?? true;
+        _discreetEnabled = saved.discreetNotifications ?? _discreetEnabled;
         _quietEnabled = saved.quietHoursEnabled ?? false;
         _quietStart = _parseHm(saved.quietHoursStart);
         _quietEnd = _parseHm(saved.quietHoursEnd);
@@ -159,118 +169,185 @@ class _NotificationPrefsScreenState extends State<NotificationPrefsScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = context.appColors;
+
     return Scaffold(
       appBar: AppBar(title: const Text('Notification settings')),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
               children: [
                 if (_error != null)
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        children: [
-                          Text(_error!),
-                          const SizedBox(height: 12),
-                          FilledButton.icon(
-                            onPressed: _load,
-                            icon: const Icon(Icons.refresh),
-                            label: const Text('Retry'),
+                  ErrorRetryCard(message: _error!, onRetry: _load)
+                else ...[
+                  const SectionHeader(
+                    title: 'Delivery & privacy',
+                    subtitle: 'Control how alerts appear on your device',
+                  ),
+                  const SizedBox(height: 10),
+                  SurfaceCard(
+                    padding: EdgeInsets.zero,
+                    child: Column(
+                      children: [
+                        SwitchListTile(
+                          title: const Text('Push notifications'),
+                          subtitle: const Text(
+                            'Deliver notifications to this device while the '
+                            'app is in the background',
+                          ),
+                          value: _pushEnabled,
+                          onChanged: (v) => setState(() {
+                            _pushEnabled = v;
+                            _dirty = true;
+                          }),
+                        ),
+                        const Divider(height: 1),
+                        SwitchListTile(
+                          title: const Text('Discreet lock-screen mode'),
+                          subtitle: const Text(
+                            'Hide sensitive recovery text on your lock screen '
+                            'while keeping full details inside the app',
+                          ),
+                          value: _discreetEnabled ?? false,
+                          onChanged: (v) => setState(() {
+                            _discreetEnabled = v;
+                            _dirty = true;
+                          }),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  const SectionHeader(
+                    title: 'Quiet hours',
+                    subtitle: 'Evaluated on your profile timezone',
+                  ),
+                  const SizedBox(height: 10),
+                  SurfaceCard(
+                    padding: EdgeInsets.zero,
+                    child: Column(
+                      children: [
+                        SwitchListTile(
+                          title: const Text('Quiet hours'),
+                          subtitle: const Text(
+                            'Mute pushes during these hours (your local clock). '
+                            'SOS alerts always come through.',
+                          ),
+                          value: _quietEnabled,
+                          onChanged: (v) => setState(() {
+                            _quietEnabled = v;
+                            _dirty = true;
+                            _saveError = null;
+                          }),
+                        ),
+                        if (_quietEnabled) ...[
+                          const Divider(height: 1),
+                          ListTile(
+                            leading: Icon(
+                              Icons.bedtime_outlined,
+                              color: theme.colorScheme.primary,
+                            ),
+                            title: const Text('Start'),
+                            trailing: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: colors.surfaceSubtle,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: colors.border),
+                              ),
+                              child: Text(
+                                _quietStart != null
+                                    ? _quietStart!.format(context)
+                                    : 'Not set',
+                                style: theme.textTheme.titleSmall,
+                              ),
+                            ),
+                            onTap: () => _pickTime(true),
+                          ),
+                          const Divider(height: 1),
+                          ListTile(
+                            leading: Icon(
+                              Icons.wb_sunny_outlined,
+                              color: colors.streakAccent,
+                            ),
+                            title: const Text('End'),
+                            trailing: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: colors.surfaceSubtle,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: colors.border),
+                              ),
+                              child: Text(
+                                _quietEnd != null
+                                    ? _quietEnd!.format(context)
+                                    : 'Not set',
+                                style: theme.textTheme.titleSmall,
+                              ),
+                            ),
+                            onTap: () => _pickTime(false),
                           ),
                         ],
-                      ),
+                      ],
                     ),
-                  )
-                else ...[
-                  SwitchListTile(
-                    title: const Text('Push notifications'),
-                    subtitle: const Text(
-                        'Deliver notifications to this device while the app '
-                        'is in the background'),
-                    value: _pushEnabled,
-                    onChanged: (v) => setState(() {
-                      _pushEnabled = v;
-                      _dirty = true;
-                    }),
                   ),
-                  const Divider(height: 24),
-                  SwitchListTile(
-                    title: const Text('Quiet hours'),
-                    subtitle: const Text(
-                        'Mute pushes during these hours (your local clock). '
-                        'SOS alerts always come through.'),
-                    value: _quietEnabled,
-                    onChanged: (v) => setState(() {
-                      _quietEnabled = v;
-                      _dirty = true;
-                      _saveError = null;
-                    }),
+                  const SizedBox(height: 20),
+                  const SectionHeader(
+                    title: 'Notification types',
+                    subtitle: 'Choose which push categories reach your device',
                   ),
-                  if (_quietEnabled) ...[
-                    ListTile(
-                      leading: const Icon(Icons.bedtime_outlined),
-                      title: const Text('Start'),
-                      trailing: Text(
-                        _quietStart != null
-                            ? _quietStart!.format(context)
-                            : 'Not set',
-                        style: theme.textTheme.titleMedium,
-                      ),
-                      onTap: () => _pickTime(true),
+                  const SizedBox(height: 10),
+                  SurfaceCard(
+                    padding: EdgeInsets.zero,
+                    child: Column(
+                      children: [
+                        for (var i = 0; i < _notificationTypes.length; i++) ...[
+                          if (i > 0) const Divider(height: 1),
+                          if (_notificationTypes[i].$1 == 'SOS_ALERT')
+                            const SwitchListTile(
+                              title: Text('SOS alerts'),
+                              subtitle: Text('Always on — cannot be disabled'),
+                              value: true,
+                              onChanged: null,
+                            )
+                          else
+                            SwitchListTile(
+                              title: Text(_notificationTypes[i].$2),
+                              value: _typePrefs[_notificationTypes[i].$1] ??
+                                  true,
+                              onChanged: (v) => setState(() {
+                                _typePrefs[_notificationTypes[i].$1] = v;
+                                _dirty = true;
+                              }),
+                            ),
+                        ],
+                      ],
                     ),
-                    ListTile(
-                      leading: const Icon(Icons.wb_sunny_outlined),
-                      title: const Text('End'),
-                      trailing: Text(
-                        _quietEnd != null ? _quietEnd!.format(context) : 'Not set',
-                        style: theme.textTheme.titleMedium,
-                      ),
-                      onTap: () => _pickTime(false),
-                    ),
-                  ],
-                  const Divider(height: 24),
-                  Text('Notification types', style: theme.textTheme.titleMedium),
-                  const SizedBox(height: 4),
-                  for (final (type, label) in _notificationTypes)
-                    if (type == 'SOS_ALERT')
-                      const SwitchListTile(
-                        title: Text('SOS alerts'),
-                        subtitle: Text('Always on — cannot be disabled'),
-                        value: true,
-                        onChanged: null,
-                      )
-                    else
-                      SwitchListTile(
-                        title: Text(label),
-                        value: _typePrefs[type] ?? true,
-                        onChanged: (v) => setState(() {
-                          _typePrefs[type] = v;
-                          _dirty = true;
-                        }),
-                      ),
+                  ),
                   if (_saveError != null) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      _saveError!,
-                      style:
-                          TextStyle(color: Theme.of(context).colorScheme.error),
-                      textAlign: TextAlign.center,
-                    ),
+                    const SizedBox(height: 14),
+                    InlineErrorBanner(message: _saveError!),
                   ],
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 18),
                   FilledButton.icon(
                     onPressed: (_saving || !_dirty) ? null : _save,
                     icon: _saving
                         ? const SizedBox(
                             width: 18,
                             height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2))
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
                         : const Icon(Icons.save_outlined),
                     label: const Text('Save preferences'),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 10),
                   Text(
                     'In-app notifications and the live feed always arrive — '
                     'these settings only control pushes to this device.',

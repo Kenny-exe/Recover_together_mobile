@@ -3,14 +3,27 @@ import 'package:provider/provider.dart';
 
 import '../api/checkin_api.dart';
 import '../api/dto.dart';
+import '../api/support_api.dart';
 import '../auth/auth_controller.dart';
+import '../theme/app_theme.dart';
+import '../widgets/app_widgets.dart';
 import 'chat_screen.dart';
 import 'notifications_screen.dart';
 import 'partner_screen.dart';
+import 'progress_screen.dart';
 import 'settings_screen.dart';
+import 'support_screen.dart';
 
-/// The user's daily home base: streaks, today's check-in, partner status.
-/// Data comes from GET /dashboard and GET /checkin/latest.
+T? _maybeRead<T>(BuildContext context) {
+  try {
+    return Provider.of<T>(context, listen: false);
+  } on ProviderNotFoundException {
+    return null;
+  }
+}
+
+/// The user's daily sanctuary: clean-day & streak hero, today's check-in (with
+/// same-day editing), quick SOS/insights access, and partner accountability.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -54,48 +67,76 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _openCheckInSheet() async {
+  Future<void> _openCheckInSheet({CheckIn? existingToday}) async {
     final submitted = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      builder: (_) => const _CheckInSheet(),
+      builder: (_) => _CheckInSheet(existing: existingToday),
     );
     if (submitted == true) {
       _refresh();
     }
   }
 
+  String _greetingCaption() {
+    final hour = DateTime.now().hour;
+    if (hour < 12) return 'Good morning — take today gently';
+    if (hour < 17) return 'Good afternoon — stay grounded';
+    return 'Good evening — reflect on your day';
+  }
+
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final auth = context.watch<AuthController>();
     final user = auth.user;
     final dashboard = _dashboard;
+    final hasSupportApi = _maybeRead<SupportApi>(context) != null;
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(user == null || user.name.isEmpty
-            ? 'RecoverTogether'
-            : 'Hi, ${user.name}'),
-        actions: [
-          IconButton(
-            tooltip: 'Notifications',
-            icon: const Icon(Icons.notifications_outlined),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const NotificationsScreen()),
+        toolbarHeight: 68,
+        titleSpacing: 18,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              user == null || user.name.isEmpty
+                  ? 'RecoverTogether'
+                  : 'Hi, ${user.name}',
+              style: theme.textTheme.titleLarge,
             ),
+            Text(
+              _greetingCaption(),
+              style: theme.textTheme.bodySmall?.copyWith(fontSize: 12),
+            ),
+          ],
+        ),
+        actions: [
+          HeaderIconAction(
+            tooltip: 'Notifications',
+            icon: Icons.notifications_outlined,
+            badgeCount: dashboard?.unreadNotifications ?? 0,
+            onPressed: () async {
+              await Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const NotificationsScreen()),
+              );
+              if (mounted) _refresh();
+            },
           ),
-          IconButton(
+          HeaderIconAction(
             tooltip: 'Settings',
-            icon: const Icon(Icons.settings_outlined),
+            icon: Icons.settings_outlined,
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => const SettingsScreen()),
             ),
           ),
-          IconButton(
+          HeaderIconAction(
             tooltip: 'Log out',
-            icon: const Icon(Icons.logout),
+            icon: Icons.logout_rounded,
             onPressed: () => context.read<AuthController>().logout(),
           ),
+          const SizedBox(width: 10),
         ],
       ),
       body: _loading
@@ -104,33 +145,52 @@ class _HomeScreenState extends State<HomeScreen> {
               onRefresh: _refresh,
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
                 children: [
                   if (_error != null)
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          children: [
-                            Text(_error!),
-                            const SizedBox(height: 12),
-                            FilledButton.icon(
-                              onPressed: _refresh,
-                              icon: const Icon(Icons.refresh),
-                              label: const Text('Retry'),
-                            ),
-                          ],
-                        ),
-                      ),
-                    )
+                    ErrorRetryCard(message: _error!, onRetry: _refresh)
                   else if (dashboard != null) ...[
-                    _StreakCard(dashboard: dashboard),
-                    const SizedBox(height: 12),
-                    _TodayCard(latest: _latest, onCheckIn: _openCheckInSheet),
-                    const SizedBox(height: 12),
-                    _PartnerCard(dashboard: dashboard),
-                    const SizedBox(height: 12),
-                    _InfoChips(dashboard: dashboard),
+                    _StreakHeroCard(dashboard: dashboard),
+                    const SizedBox(height: 14),
+                    _TodayCard(
+                      latest: _latest,
+                      onCheckIn: () => _openCheckInSheet(),
+                      onUpdate: _latest != null && _latest!.isToday
+                          ? () => _openCheckInSheet(existingToday: _latest)
+                          : null,
+                    ),
+                    const SizedBox(height: 14),
+                    _QuickActionsRow(
+                      dashboard: dashboard,
+                      showSupport: hasSupportApi,
+                      onOpenSupport: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                            builder: (_) => const SupportScreen()),
+                      ),
+                      onOpenInsights: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                            builder: (_) => const ProgressScreen()),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    _PartnerCard(
+                      dashboard: dashboard,
+                      onReturned: _refresh,
+                    ),
+                    const SizedBox(height: 14),
+                    _ActivitySummaryRow(
+                      dashboard: dashboard,
+                      onOpenChat: dashboard.hasPartner
+                          ? () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                    builder: (_) => const ChatScreen()),
+                              )
+                          : null,
+                      onOpenProgress: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                            builder: (_) => const ProgressScreen()),
+                      ),
+                    ),
                   ],
                 ],
               ),
@@ -139,117 +199,485 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-class _StreakCard extends StatelessWidget {
-  const _StreakCard({required this.dashboard});
+class _StreakHeroCard extends StatelessWidget {
+  const _StreakHeroCard({required this.dashboard});
 
   final Dashboard dashboard;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  '${dashboard.currentStreak}',
-                  style: theme.textTheme.displaySmall
-                      ?.copyWith(fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(width: 8),
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Text('day streak', style: theme.textTheme.titleMedium),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
-              children: [
-                _Stat(label: 'Best', value: '${dashboard.bestStreak}'),
-                _Stat(
-                  label: 'Success rate',
-                  value: '${dashboard.successRate.toStringAsFixed(0)}%',
-                ),
-                _Stat(label: 'Total check-ins', value: '${dashboard.totalCheckIns}'),
-              ],
-            ),
-          ],
+    final colors = context.appColors;
+    final rateFraction = (dashboard.successRate / 100).clamp(0.0, 1.0);
+
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(24),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [colors.heroStart, colors.heroEnd],
         ),
+        boxShadow: [
+          BoxShadow(
+            color: colors.heroStart.withValues(alpha: 0.24),
+            blurRadius: 24,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: Stack(
+        children: [
+          // Soft ambient light orbs
+          Positioned(
+            top: -36,
+            right: -24,
+            child: Container(
+              width: 140,
+              height: 140,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.white.withValues(alpha: 0.08),
+              ),
+            ),
+          ),
+          Positioned(
+            bottom: -44,
+            left: -20,
+            child: Container(
+              width: 120,
+              height: 120,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.white.withValues(alpha: 0.05),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: const Icon(
+                        Icons.local_fire_department_rounded,
+                        color: Color(0xFFF9C97C),
+                        size: 26,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.baseline,
+                            textBaseline: TextBaseline.alphabetic,
+                            children: [
+                              Text(
+                                '${dashboard.currentStreak}',
+                                style: theme.textTheme.displaySmall?.copyWith(
+                                  color: colors.heroOnPrimary,
+                                  height: 1.0,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                'day streak',
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  color: colors.heroOnPrimary
+                                      .withValues(alpha: 0.88),
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (dashboard.cleanDays != null) ...[
+                            const SizedBox(height: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.15),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.spa_rounded,
+                                    size: 13,
+                                    color: Color(0xFFA7F3D0),
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    '${dashboard.cleanDays} clean ${dashboard.cleanDays == 1 ? 'day' : 'days'}',
+                                    style: TextStyle(
+                                      color: colors.heroOnPrimary,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.12),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: _HeroStat(
+                          label: 'Best',
+                          value: '${dashboard.bestStreak}',
+                          onHero: colors.heroOnPrimary,
+                        ),
+                      ),
+                      Container(
+                        width: 1,
+                        height: 28,
+                        color: Colors.white.withValues(alpha: 0.18),
+                      ),
+                      Expanded(
+                        child: _HeroStat(
+                          label: 'Success rate',
+                          value: '${dashboard.successRate.toStringAsFixed(0)}%',
+                          onHero: colors.heroOnPrimary,
+                        ),
+                      ),
+                      Container(
+                        width: 1,
+                        height: 28,
+                        color: Colors.white.withValues(alpha: 0.18),
+                      ),
+                      Expanded(
+                        child: _HeroStat(
+                          label: 'Total check-ins',
+                          value: '${dashboard.totalCheckIns}',
+                          onHero: colors.heroOnPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    value: rateFraction,
+                    minHeight: 5,
+                    backgroundColor: Colors.white.withValues(alpha: 0.16),
+                    valueColor: const AlwaysStoppedAnimation(Color(0xFFA7F3D0)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
 }
 
-class _Stat extends StatelessWidget {
-  const _Stat({required this.label, required this.value});
+class _HeroStat extends StatelessWidget {
+  const _HeroStat({
+    required this.label,
+    required this.value,
+    required this.onHero,
+  });
 
   final String label;
   final String value;
+  final Color onHero;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     return Column(
       children: [
-        Text(value, style: theme.textTheme.titleLarge),
-        Text(label, style: theme.textTheme.bodySmall),
+        Text(
+          value,
+          style: TextStyle(
+            color: onHero,
+            fontSize: 19,
+            fontWeight: FontWeight.w700,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          label,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: onHero.withValues(alpha: 0.78),
+            fontSize: 11,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
       ],
     );
   }
 }
 
 class _TodayCard extends StatelessWidget {
-  const _TodayCard({required this.latest, required this.onCheckIn});
+  const _TodayCard({
+    required this.latest,
+    required this.onCheckIn,
+    this.onUpdate,
+  });
 
   final CheckIn? latest;
   final VoidCallback onCheckIn;
+  final VoidCallback? onUpdate;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = context.appColors;
     final checkIn = latest;
     final checkedIn = checkIn != null && checkIn.isToday;
+    final status = checkIn?.status;
+    final (accent, surface) = status != null
+        ? colors.colorsForStatus(status)
+        : (colors.successAccent, colors.successSurface);
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Today', style: theme.textTheme.titleMedium),
-            const SizedBox(height: 12),
-            if (checkedIn) ...[
-              Row(
-                children: [
-                  const Icon(Icons.check_circle_outline, color: Colors.green),
-                  const SizedBox(width: 8),
-                  const Text('Checked in today'),
-                  const SizedBox(width: 8),
-                  Chip(label: Text(checkIn.status?.label ?? '')),
-                ],
-              ),
-              if ((checkIn.note ?? '').isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(
-                    checkIn.note!,
-                    style: theme.textTheme.bodySmall,
-                  ),
+    return SurfaceCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: checkedIn
+                      ? surface
+                      : theme.colorScheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(12),
                 ),
-            ] else
-              FilledButton.icon(
-                onPressed: onCheckIn,
-                icon: const Icon(Icons.edit_note),
-                label: const Text('Check in for today'),
+                child: Icon(
+                  checkedIn
+                      ? (status != null
+                          ? iconForCheckInStatus(status)
+                          : Icons.check_circle_rounded)
+                      : Icons.wb_sunny_outlined,
+                  size: 20,
+                  color: checkedIn ? accent : theme.colorScheme.primary,
+                ),
               ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Today', style: theme.textTheme.titleMedium),
+                    Text(
+                      checkedIn
+                          ? 'Checked in today'
+                          : 'Take 10 seconds to check in',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              if (checkedIn && status != null)
+                StatusPill(
+                  label: status.label,
+                  foreground: accent,
+                  background: surface,
+                ),
+            ],
+          ),
+          if (checkedIn) ...[
+            if ((checkIn.note ?? '').isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: colors.surfaceSubtle,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.lock_outline_rounded,
+                      size: 15,
+                      color: colors.textSecondary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        checkIn.note!,
+                        style: theme.textTheme.bodyMedium,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            if (onUpdate != null) ...[
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: onUpdate,
+                  icon: const Icon(Icons.edit_outlined, size: 16),
+                  label: const Text('Update today'),
+                ),
+              ),
+            ],
+          ] else ...[
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: onCheckIn,
+              icon: const Icon(Icons.edit_note_rounded),
+              label: const Text('Check in for today'),
+            ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+class _QuickActionsRow extends StatelessWidget {
+  const _QuickActionsRow({
+    required this.dashboard,
+    required this.showSupport,
+    required this.onOpenSupport,
+    required this.onOpenInsights,
+  });
+
+  final Dashboard dashboard;
+  final bool showSupport;
+  final VoidCallback onOpenSupport;
+  final VoidCallback onOpenInsights;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
+    return Row(
+      children: [
+        if (showSupport) ...[
+          Expanded(
+            child: _QuickActionTile(
+              icon: Icons.health_and_safety_rounded,
+              accent: colors.sosAccent,
+              surface: colors.sosSurface,
+              title: 'Support & SOS',
+              subtitle: 'Plan & crisis help',
+              onTap: onOpenSupport,
+            ),
+          ),
+          const SizedBox(width: 12),
+        ],
+        Expanded(
+          child: _QuickActionTile(
+            icon: Icons.insights_rounded,
+            accent: colors.streakAccent,
+            surface: colors.streakSurface,
+            title: 'Weekly insights',
+            subtitle: 'Report & history',
+            onTap: onOpenInsights,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _QuickActionTile extends StatelessWidget {
+  const _QuickActionTile({
+    required this.icon,
+    required this.accent,
+    required this.surface,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final Color accent;
+  final Color surface;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = context.appColors;
+    return Material(
+      color: colors.surfaceCard,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: colors.border),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: surface,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(icon, color: accent, size: 20),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall,
+                    ),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -257,124 +685,199 @@ class _TodayCard extends StatelessWidget {
 }
 
 class _PartnerCard extends StatelessWidget {
-  const _PartnerCard({required this.dashboard});
+  const _PartnerCard({
+    required this.dashboard,
+    required this.onReturned,
+  });
 
   final Dashboard dashboard;
+  final VoidCallback onReturned;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+    final colors = context.appColors;
+    final pending = dashboard.pendingPartnerRequests ?? 0;
+
+    return SurfaceCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.diversity_1_rounded,
+                size: 20,
+                color: theme.colorScheme.primary,
+              ),
+              const SizedBox(width: 8),
+              Text('Partner', style: theme.textTheme.titleMedium),
+              const Spacer(),
+              if (!dashboard.hasPartner && pending > 0)
+                StatusPill(
+                  label: '$pending pending',
+                  foreground: colors.streakAccent,
+                  background: colors.streakSurface,
+                ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (dashboard.hasPartner) ...[
             Row(
               children: [
-                const Icon(Icons.group_outlined),
-                const SizedBox(width: 8),
-                Text('Partner', style: theme.textTheme.titleMedium),
+                UserAvatar(
+                  name: dashboard.partnerName!,
+                  radius: 24,
+                  showOnlineDot: dashboard.partnerCheckedInToday == true,
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        dashboard.partnerName!,
+                        style: theme.textTheme.titleLarge,
+                      ),
+                      const SizedBox(height: 4),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          StatusPill(
+                            label:
+                                'Streak: ${dashboard.partnerCurrentStreak ?? 0}',
+                            icon: Icons.local_fire_department_rounded,
+                            foreground: colors.streakAccent,
+                            background: colors.streakSurface,
+                          ),
+                          if (dashboard.partnerCheckedInToday == true)
+                            StatusPill(
+                              label: 'Checked in today',
+                              icon: Icons.check_rounded,
+                              foreground: colors.successAccent,
+                              background: colors.successSurface,
+                            )
+                          else if ((dashboard.daysSinceLastCheckIn ?? -1) >= 0)
+                            Text(
+                              '${dashboard.daysSinceLastCheckIn} day(s) since their last check-in',
+                              style: theme.textTheme.bodySmall,
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
               ],
             ),
-            const SizedBox(height: 12),
-            if (dashboard.hasPartner) ...[
-              Text(dashboard.partnerName!,
-                  style: theme.textTheme.titleLarge),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Text('Streak: ${dashboard.partnerCurrentStreak ?? 0}'),
-                  const SizedBox(width: 16),
-                  if (dashboard.partnerCheckedInToday == true)
-                    const Chip(label: Text('Checked in today'))
-                  else if ((dashboard.daysSinceLastCheckIn ?? -1) >= 0)
-                    Text(
-                        '${dashboard.daysSinceLastCheckIn} day(s) since their last check-in'),
-                ],
-              ),
-              const SizedBox(height: 8),
-              FilledButton.tonalIcon(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const ChatScreen()),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.tonalIcon(
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 12),
+                    ),
+                    onPressed: () async {
+                      await Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const ChatScreen()),
+                      );
+                      onReturned();
+                    },
+                    icon: const Icon(Icons.chat_bubble_outline_rounded,
+                        size: 18),
+                    label: const FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text('Message partner'),
+                    ),
+                  ),
                 ),
-                icon: const Icon(Icons.chat_bubble_outline),
-                label: const Text('Message partner'),
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: () => Navigator.of(context).push(
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 12),
+                    ),
+                    onPressed: () async {
+                      await Navigator.of(context).push(
+                        MaterialPageRoute(
+                            builder: (_) => const PartnerScreen()),
+                      );
+                      onReturned();
+                    },
+                    icon: const Icon(Icons.tune_rounded, size: 18),
+                    label: const FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text('Manage partner'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ] else ...[
+            Text(
+              'No partner connected yet. Invite someone you trust by email or a private invite code — you will see their check-ins here.',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 14),
+            FilledButton.tonalIcon(
+              onPressed: () async {
+                await Navigator.of(context).push(
                   MaterialPageRoute(builder: (_) => const PartnerScreen()),
-                ),
-                icon: const Icon(Icons.settings_outlined),
-                label: const Text('Manage partner'),
-              ),
-            ] else ...[
-              Text(
-                'No partner connected yet. Ask your partner to send you a '
-                'partner request — you will see their check-ins here.',
-                style: theme.textTheme.bodySmall,
-              ),
-              const SizedBox(height: 8),
-              FilledButton.tonalIcon(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const PartnerScreen()),
-                ),
-                icon: const Icon(Icons.person_add_alt_1),
-                label: const Text('Find a partner'),
-              ),
-            ],
+                );
+                onReturned();
+              },
+              icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
+              label: const Text('Find a partner'),
+            ),
           ],
-        ),
+        ],
       ),
     );
   }
 }
 
-class _InfoChips extends StatelessWidget {
-  const _InfoChips({required this.dashboard});
+class _ActivitySummaryRow extends StatelessWidget {
+  const _ActivitySummaryRow({
+    required this.dashboard,
+    this.onOpenChat,
+    required this.onOpenProgress,
+  });
 
   final Dashboard dashboard;
+  final VoidCallback? onOpenChat;
+  final VoidCallback onOpenProgress;
 
   @override
   Widget build(BuildContext context) {
     return Wrap(
-      spacing: 8,
-      runSpacing: 8,
+      spacing: 10,
+      runSpacing: 10,
       children: [
-        Chip(
-          avatar: const Icon(Icons.forum_outlined, size: 18),
+        ActionChip(
+          avatar: const Icon(Icons.forum_outlined, size: 17),
           label: Text('${dashboard.unreadMessages} unread'),
+          onPressed: onOpenChat,
         ),
-        Chip(
-          avatar: const Icon(Icons.emoji_events_outlined, size: 18),
+        ActionChip(
+          avatar: const Icon(Icons.emoji_events_outlined, size: 17),
           label: Text('${dashboard.achievementCount} achievements'),
+          onPressed: onOpenProgress,
         ),
       ],
     );
   }
 }
 
-IconData _iconFor(CheckInStatus status) => switch (status) {
-      CheckInStatus.success => Icons.emoji_events_outlined,
-      CheckInStatus.relapse => Icons.restart_alt_outlined,
-      CheckInStatus.struggling => Icons.mood_bad_outlined,
-      CheckInStatus.strongUrge => Icons.warning_amber_outlined,
-      CheckInStatus.needSupport => Icons.volunteer_activism_outlined,
-    };
-
-Color _colorFor(CheckInStatus status) => switch (status) {
-      CheckInStatus.success => Colors.green.shade600,
-      CheckInStatus.relapse => Colors.red.shade600,
-      CheckInStatus.struggling => Colors.orange.shade700,
-      CheckInStatus.strongUrge => Colors.deepOrange.shade600,
-      CheckInStatus.needSupport => Colors.blue.shade600,
-    };
-
-/// Bottom sheet for submitting today's check-in. Pops with `true` when a
-/// check-in was submitted successfully.
+/// Bottom sheet for submitting or updating today's check-in. Pops with `true`
+/// when saved successfully.
 class _CheckInSheet extends StatefulWidget {
-  const _CheckInSheet();
+  const _CheckInSheet({this.existing});
+
+  final CheckIn? existing;
 
   @override
   State<_CheckInSheet> createState() => _CheckInSheetState();
@@ -382,9 +885,18 @@ class _CheckInSheet extends StatefulWidget {
 
 class _CheckInSheetState extends State<_CheckInSheet> {
   CheckInStatus? _status;
-  final _note = TextEditingController();
+  late final TextEditingController _note;
   bool _busy = false;
   String? _error;
+
+  bool get _isEdit => widget.existing != null;
+
+  @override
+  void initState() {
+    super.initState();
+    _status = widget.existing?.status;
+    _note = TextEditingController(text: widget.existing?.note ?? '');
+  }
 
   @override
   void dispose() {
@@ -400,7 +912,12 @@ class _CheckInSheetState extends State<_CheckInSheet> {
       _error = null;
     });
     try {
-      await context.read<CheckInApi>().submit(status: status, note: _note.text);
+      final api = context.read<CheckInApi>();
+      if (_isEdit) {
+        await api.updateToday(status: status, note: _note.text);
+      } else {
+        await api.submit(status: status, note: _note.text);
+      }
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } on ApiException catch (e) {
@@ -414,65 +931,138 @@ class _CheckInSheetState extends State<_CheckInSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(
-        left: 16,
-        right: 16,
-        top: 16,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 16,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text('How was today?', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 8),
-          ...CheckInStatus.values.map(_buildStatusTile),
-          const SizedBox(height: 8),
-          TextFormField(
-            controller: _note,
-            maxLines: 2,
-            maxLength: 500,
-            decoration: const InputDecoration(
-              labelText: 'Note (optional)',
-              hintText: 'Anything you want to remember about today',
-            ),
-          ),
-          if (_error != null) ...[
-            const SizedBox(height: 8),
+    final theme = Theme.of(context);
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.only(
+          left: 18,
+          right: 18,
+          top: 0,
+          bottom: MediaQuery.of(context).viewInsets.bottom + 14,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
             Text(
-              _error!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
+              _isEdit ? 'Update today\'s check-in' : 'How was today?',
+              style: theme.textTheme.titleLarge,
+            ),
+            const SizedBox(height: 2),
+            Text(
+              'Your private note is never shared with your partner.',
+              style: theme.textTheme.bodySmall?.copyWith(fontSize: 12),
+            ),
+            const SizedBox(height: 10),
+            for (final status in CheckInStatus.values) ...[
+              _buildStatusOption(status),
+              const SizedBox(height: 6),
+            ],
+            const SizedBox(height: 4),
+            TextFormField(
+              controller: _note,
+              minLines: 1,
+              maxLines: 2,
+              maxLength: 500,
+              decoration: const InputDecoration(
+                labelText: 'Note (optional)',
+                hintText: 'Anything you want to remember about today',
+                contentPadding:
+                    EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 6),
+              InlineErrorBanner(message: _error!),
+            ],
+            const SizedBox(height: 8),
+            FilledButton(
+              onPressed: _status == null || _busy ? null : _submit,
+              child: _busy
+                  ? SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: theme.colorScheme.onPrimary,
+                      ),
+                    )
+                  : Text(_isEdit ? 'Save check-in' : 'Submit check-in'),
             ),
           ],
-          const SizedBox(height: 12),
-          FilledButton(
-            onPressed: _status == null || _busy ? null : _submit,
-            child: _busy
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Text('Submit check-in'),
-          ),
-          const SizedBox(height: 8),
-        ],
+        ),
       ),
     );
   }
 
-  Widget _buildStatusTile(CheckInStatus status) {
+  Widget _buildStatusOption(CheckInStatus status) {
+    final theme = Theme.of(context);
+    final colors = context.appColors;
     final selected = _status == status;
-    return ListTile(
-      leading: Icon(_iconFor(status), color: _colorFor(status)),
-      title: Text(status.label),
-      trailing: selected ? const Icon(Icons.check_circle) : null,
-      onTap: () => setState(() => _status = status),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      tileColor: selected
-          ? Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.4)
-          : null,
+    final (accent, surface) = colors.colorsForStatus(status);
+
+    return Material(
+      color: selected ? surface : colors.surfaceCard,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        onTap: () => setState(() => _status = status),
+        borderRadius: BorderRadius.circular(14),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: selected ? accent : colors.border,
+              width: selected ? 1.6 : 1,
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: selected ? accent.withValues(alpha: 0.16) : surface,
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Icon(
+                  iconForCheckInStatus(status),
+                  color: accent,
+                  size: 18,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      status.label,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: selected ? accent : theme.colorScheme.onSurface,
+                      ),
+                    ),
+                    Text(
+                      descriptionForCheckInStatus(status),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(fontSize: 11),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                selected
+                    ? Icons.check_circle_rounded
+                    : Icons.radio_button_unchecked_rounded,
+                color: selected ? accent : colors.border,
+                size: 20,
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

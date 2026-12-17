@@ -97,4 +97,36 @@ class PartnerApi {
       throw ApiException.fromDio(e);
     }
   }
+
+  /// DELETE /partner/request/{requestId} — cancels an outgoing pending request.
+  Future<void> cancelRequest(int requestId) async {
+    try {
+      await _dio.delete<void>('/partner/request/$requestId');
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
+  /// POST /partner/invite — generates a single-use 24-hour invite code.
+  Future<PartnerInvite> createInvite() async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>('/partner/invite');
+      return PartnerInvite.fromJson(res.data!);
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
+
+  /// POST /partner/invite/accept — pairs with the owner of [code].
+  Future<Partner> acceptInvite(String code) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/partner/invite/accept',
+        data: {'code': code.trim()},
+      );
+      return Partner.fromJson(res.data!);
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    }
+  }
 }

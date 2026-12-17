@@ -134,4 +134,13 @@ class AuthController extends ChangeNotifier {
     user = null;
     notifyListeners();
   }
+
+  Future<String> forgotPassword({required String email}) =>
+      _client.authApi.forgotPassword(email: email);
+
+  Future<String> resetPassword({
+    required String token,
+    required String newPassword,
+  }) =>
+      _client.authApi.resetPassword(token: token, newPassword: newPassword);
 }

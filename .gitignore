@@ -46,3 +46,10 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Local E2E screenshots and debug dumps
+e2e_*.png
+logcat_*.txt
+ui_dump.txt
+pkg.txt
+pkgs.txt

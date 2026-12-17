@@ -6,6 +6,8 @@ import '../api/message_api.dart';
 import '../api/partner_api.dart';
 import '../auth/auth_controller.dart';
 import '../realtime/realtime_service.dart';
+import '../theme/app_theme.dart';
+import '../widgets/app_widgets.dart';
 
 /// The 1:1 conversation with the connected partner. History loads from
 /// GET /messages/conversation/{partnerId} (one cursor page), live messages
@@ -75,8 +77,7 @@ class _ChatScreenState extends State<ChatScreen> {
         return;
       }
 
-      final messages =
-          await messageApi.conversation(partner.id!, limit: 50);
+      final messages = await messageApi.conversation(partner.id!, limit: 50);
       if (!mounted) return;
       setState(() {
         _partner = partner;
@@ -137,7 +138,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final partner = _partner;
     final content = _input.text.trim();
     if (partner == null || content.isEmpty || _sending) return;
-    if (content.length > 1000) return; // contract cap; field also enforces
+    if (content.length > 1000) return;
 
     setState(() {
       _sending = true;
@@ -147,8 +148,6 @@ class _ChatScreenState extends State<ChatScreen> {
       final messageApi = context.read<MessageApi>();
       await messageApi.send(partnerId: partner.id!, content: content);
       _input.clear();
-      // The send response carries no message body, and the sender receives no
-      // SSE echo — re-sync the thread from the server.
       final messages = await messageApi.conversation(partner.id!, limit: 50);
       if (!mounted) return;
       setState(() {
@@ -167,12 +166,41 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final myName = context.watch<AuthController>().user?.name ?? '';
+    final colors = context.appColors;
+    final currentUser = context.watch<AuthController>().user;
+    final myId = currentUser?.id;
+    final myName = currentUser?.name ?? '';
     final partner = _partner;
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(_loading ? 'Chat' : partner?.name ?? 'Chat'),
+        titleSpacing: 0,
+        title: _loading || partner == null
+            ? const Text('Chat')
+            : Row(
+                children: [
+                  UserAvatar(name: partner.name, radius: 18),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          partner.name,
+                          style: theme.textTheme.titleMedium,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Text(
+                          'Recovery partner',
+                          style:
+                              theme.textTheme.bodySmall?.copyWith(fontSize: 11),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
@@ -180,11 +208,33 @@ class _ChatScreenState extends State<ChatScreen> {
               ? Center(
                   child: Padding(
                     padding: const EdgeInsets.all(24),
-                    child: Text(
-                      'Connect with a partner first — their chat opens here '
-                      'once you are paired.',
-                      style: theme.textTheme.bodyMedium,
-                      textAlign: TextAlign.center,
+                    child: SurfaceCard(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 56,
+                            height: 56,
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.primaryContainer,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              Icons.chat_bubble_outline_rounded,
+                              size: 28,
+                              color: theme.colorScheme.primary,
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          Text(
+                            'Connect with a partner first — their chat opens here '
+                            'once you are paired.',
+                            style: theme.textTheme.bodyMedium,
+                            textAlign: TextAlign.center,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 )
@@ -192,10 +242,12 @@ class _ChatScreenState extends State<ChatScreen> {
                   children: [
                     if (_error != null)
                       Padding(
-                        padding: const EdgeInsets.all(12),
+                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
                         child: Row(
                           children: [
-                            Expanded(child: Text(_error!)),
+                            Expanded(
+                                child: InlineErrorBanner(message: _error!)),
+                            const SizedBox(width: 8),
                             TextButton(
                               onPressed: _load,
                               child: const Text('Retry'),
@@ -204,121 +256,248 @@ class _ChatScreenState extends State<ChatScreen> {
                         ),
                       ),
                     Expanded(
-                      child: ListView.builder(
-                        reverse: true, // index 0 = newest, pinned to the bottom
-                        padding: const EdgeInsets.all(12),
-                        itemCount: _messages.length + (_hasMore ? 1 : 0),
-                        itemBuilder: (context, index) {
-                          if (_hasMore && index == _messages.length) {
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                              child: Center(
-                                child: _loadingMore
-                                    ? const SizedBox(
-                                        width: 20,
-                                        height: 20,
-                                        child: CircularProgressIndicator(
-                                            strokeWidth: 2),
-                                      )
-                                    : OutlinedButton(
-                                        onPressed: _loadOlder,
-                                        child: const Text('Load older'),
+                      child: _messages.isEmpty
+                          ? Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(28),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      width: 60,
+                                      height: 60,
+                                      decoration: BoxDecoration(
+                                        color: colors.surfaceSubtle,
+                                        shape: BoxShape.circle,
                                       ),
-                              ),
-                            );
-                          }
-                          final message = _messages[index];
-                          final isMine = message.senderName == myName;
-                          final time = message.timeLabel;
-                          return Align(
-                            alignment: isMine
-                                ? Alignment.centerRight
-                                : Alignment.centerLeft,
-                            child: Container(
-                              margin: const EdgeInsets.symmetric(vertical: 4),
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 12, vertical: 8),
-                              constraints: BoxConstraints(
-                                maxWidth:
-                                    MediaQuery.of(context).size.width * 0.75,
-                              ),
-                              decoration: BoxDecoration(
-                                color: isMine
-                                    ? theme.colorScheme.primaryContainer
-                                    : theme.colorScheme.surfaceContainerHighest,
-                                borderRadius: BorderRadius.only(
-                                  topLeft: const Radius.circular(14),
-                                  topRight: const Radius.circular(14),
-                                  bottomLeft: Radius.circular(isMine
-                                      ? 14
-                                      : 2), // tail on the sender's side
-                                  bottomRight: Radius.circular(
-                                      isMine ? 2 : 14),
-                                ),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(message.content),
-                                  if (time.isNotEmpty)
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 2),
-                                      child: Text(
-                                        time,
-                                        style: theme.textTheme.labelSmall
-                                            ?.copyWith(
-                                          color: theme
-                                              .colorScheme.onSurfaceVariant,
-                                        ),
+                                      child: Icon(
+                                        Icons.waving_hand_outlined,
+                                        size: 28,
+                                        color: theme.colorScheme.primary,
                                       ),
                                     ),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                    const Divider(height: 1),
-                    SafeArea(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            Expanded(
-                              child: TextField(
-                                controller: _input,
-                                maxLength: 1000, // contract cap
-                                minLines: 1,
-                                maxLines: 4,
-                                decoration: const InputDecoration(
-                                  hintText: 'Message your partner…',
-                                  border: InputBorder.none,
-                                  counterText: '',
+                                    const SizedBox(height: 14),
+                                    Text(
+                                      'Say hello',
+                                      style: theme.textTheme.titleMedium,
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      'A quick check-in or word of encouragement goes a long way.',
+                                      style: theme.textTheme.bodySmall,
+                                      textAlign: TextAlign.center,
+                                    ),
+                                  ],
                                 ),
-                                onSubmitted: (_) => _send(),
                               ),
+                            )
+                          : ListView.builder(
+                              reverse: true,
+                              padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
+                              itemCount:
+                                  _messages.length + (_hasMore ? 1 : 0),
+                              itemBuilder: (context, index) {
+                                if (_hasMore && index == _messages.length) {
+                                  return Padding(
+                                    padding:
+                                        const EdgeInsets.symmetric(vertical: 10),
+                                    child: Center(
+                                      child: _loadingMore
+                                          ? const SizedBox(
+                                              width: 20,
+                                              height: 20,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                              ),
+                                            )
+                                          : OutlinedButton(
+                                              onPressed: _loadOlder,
+                                              child: const Text('Load older'),
+                                            ),
+                                    ),
+                                  );
+                                }
+                                final message = _messages[index];
+                                final isMine = message.senderId != null &&
+                                        myId != null
+                                    ? message.senderId == myId
+                                    : message.senderName == myName;
+                                return _MessageBubble(
+                                  message: message,
+                                  isMine: isMine,
+                                );
+                              },
                             ),
-                            IconButton(
-                              tooltip: 'Send',
-                              icon: _sending
-                                  ? const SizedBox(
-                                      width: 20,
-                                      height: 20,
-                                      child: CircularProgressIndicator(
-                                          strokeWidth: 2),
-                                    )
-                                  : const Icon(Icons.send),
-                              onPressed: _sending ? null : _send,
-                            ),
-                          ],
+                    ),
+                    Container(
+                      decoration: BoxDecoration(
+                        color: colors.surfaceCard,
+                        border: Border(top: BorderSide(color: colors.border)),
+                      ),
+                      child: SafeArea(
+                        top: false,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Expanded(
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 16),
+                                  decoration: BoxDecoration(
+                                    color: colors.surfaceSubtle,
+                                    borderRadius: BorderRadius.circular(24),
+                                    border: Border.all(color: colors.border),
+                                  ),
+                                  child: TextField(
+                                    controller: _input,
+                                    maxLength: 1000,
+                                    minLines: 1,
+                                    maxLines: 4,
+                                    textInputAction: TextInputAction.send,
+                                    decoration: const InputDecoration(
+                                      hintText: 'Message your partner…',
+                                      border: InputBorder.none,
+                                      enabledBorder: InputBorder.none,
+                                      focusedBorder: InputBorder.none,
+                                      filled: false,
+                                      contentPadding:
+                                          EdgeInsets.symmetric(vertical: 11),
+                                      counterText: '',
+                                    ),
+                                    onSubmitted: (_) => _send(),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Container(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    colors: [
+                                      colors.chatMineStart,
+                                      colors.chatMineEnd,
+                                    ],
+                                  ),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: IconButton(
+                                  tooltip: 'Send',
+                                  color: Colors.white,
+                                  icon: _sending
+                                      ? const SizedBox(
+                                          width: 18,
+                                          height: 18,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            color: Colors.white,
+                                          ),
+                                        )
+                                      : const Icon(Icons.send, size: 20),
+                                  onPressed: _sending ? null : _send,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
                   ],
                 ),
+    );
+  }
+}
+
+class _MessageBubble extends StatelessWidget {
+  const _MessageBubble({required this.message, required this.isMine});
+
+  final ChatMessage message;
+  final bool isMine;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = context.appColors;
+    final time = message.timeLabel;
+    final isSos = message.sosAlert == true;
+
+    final radius = BorderRadius.only(
+      topLeft: const Radius.circular(18),
+      topRight: const Radius.circular(18),
+      bottomLeft: Radius.circular(isMine ? 18 : 4),
+      bottomRight: Radius.circular(isMine ? 4 : 18),
+    );
+
+    return Align(
+      alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.of(context).size.width * 0.78,
+        ),
+        decoration: BoxDecoration(
+          gradient: !isSos && isMine
+              ? LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [colors.chatMineStart, colors.chatMineEnd],
+                )
+              : null,
+          color: isSos
+              ? colors.sosSurface
+              : (isMine ? null : colors.chatTheirs),
+          borderRadius: radius,
+          border: isSos
+              ? Border.all(color: colors.sosAccent.withValues(alpha: 0.45))
+              : (isMine ? null : Border.all(color: colors.border)),
+        ),
+        child: Column(
+          crossAxisAlignment:
+              isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (isSos) ...[
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.sos_rounded, size: 15, color: colors.sosAccent),
+                  const SizedBox(width: 5),
+                  Text(
+                    'SOS Alert',
+                    style: TextStyle(
+                      color: colors.sosAccent,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+            ],
+            Text(
+              message.content,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: isSos
+                    ? theme.colorScheme.onSurface
+                    : (isMine ? Colors.white : theme.colorScheme.onSurface),
+              ),
+            ),
+            if (time.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                time,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontSize: 11,
+                  color: !isSos && isMine
+                      ? Colors.white.withValues(alpha: 0.78)
+                      : colors.textSecondary,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

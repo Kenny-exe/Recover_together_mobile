@@ -9,6 +9,7 @@ import 'api/device_api.dart';
 import 'api/message_api.dart';
 import 'api/notification_api.dart';
 import 'api/partner_api.dart';
+import 'api/support_api.dart';
 import 'api/user_api.dart';
 import 'auth/auth_controller.dart';
 import 'auth/token_storage.dart';
@@ -17,6 +18,8 @@ import 'realtime/realtime_lifecycle.dart';
 import 'realtime/realtime_service.dart';
 import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
+import 'theme/app_theme.dart';
+import 'widgets/app_widgets.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -61,6 +64,7 @@ void main() {
         Provider<UserApi>(create: (_) => UserApi(client.api)),
         Provider<NotificationApi>(create: (_) => NotificationApi(client.api)),
         Provider<DeviceApi>(create: (_) => DeviceApi(client.api)),
+        Provider<SupportApi>(create: (_) => SupportApi(client.api)),
         Provider<RealtimeService>.value(value: realtime),
         Provider<DeviceRegistrar>.value(value: deviceRegistrar),
       ],
@@ -77,16 +81,16 @@ class RecoverTogetherApp extends StatelessWidget {
     return MaterialApp(
       title: 'RecoverTogether',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-        useMaterial3: true,
-      ),
+      theme: AppTheme.light,
+      darkTheme: AppTheme.dark,
+      themeMode: ThemeMode.system,
       home: const AuthGate(),
     );
   }
 }
 
-/// Routes between the loading, login and home screens based on session state.
+/// Routes between the branded splash, login, and home screens based on session
+/// state.
 class AuthGate extends StatelessWidget {
   const AuthGate({super.key});
 
@@ -94,11 +98,44 @@ class AuthGate extends StatelessWidget {
   Widget build(BuildContext context) {
     final auth = context.watch<AuthController>();
     return switch (auth.status) {
-      AuthStatus.unknown => const Scaffold(
-          body: Center(child: CircularProgressIndicator()),
-        ),
+      AuthStatus.unknown => const _SplashScreen(),
       AuthStatus.anonymous => const LoginScreen(),
       AuthStatus.authenticated => const HomeScreen(),
     };
+  }
+}
+
+class _SplashScreen extends StatelessWidget {
+  const _SplashScreen();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Scaffold(
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const BrandMark(size: 76),
+            const SizedBox(height: 20),
+            Text('RecoverTogether', style: theme.textTheme.headlineSmall),
+            const SizedBox(height: 6),
+            Text(
+              'One day at a time, together.',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 28),
+            SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(
+                strokeWidth: 2.5,
+                color: theme.colorScheme.primary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }

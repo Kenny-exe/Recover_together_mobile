@@ -3,6 +3,8 @@ import 'package:provider/provider.dart';
 
 import '../api/device_api.dart';
 import '../api/dto.dart';
+import '../theme/app_theme.dart';
+import '../widgets/app_widgets.dart';
 
 IconData _iconForPlatform(DevicePlatform? platform) => switch (platform) {
       DevicePlatform.ios => Icons.phone_iphone_outlined,
@@ -11,8 +13,7 @@ IconData _iconForPlatform(DevicePlatform? platform) => switch (platform) {
     };
 
 /// Registered push devices (GET /users/me/devices): masked token previews,
-/// active state, and removal. Push registration itself is automatic on login
-/// when an FCM token source is available for this build.
+/// active state, and removal.
 class DevicesScreen extends StatefulWidget {
   const DevicesScreen({super.key});
 
@@ -75,6 +76,8 @@ class _DevicesScreenState extends State<DevicesScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = context.appColors;
+
     return Scaffold(
       appBar: AppBar(title: const Text('Devices')),
       body: _loading
@@ -83,108 +86,145 @@ class _DevicesScreenState extends State<DevicesScreen> {
               onRefresh: _load,
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
                 children: [
-                  Text(
-                    'Push devices',
-                    style: theme.textTheme.titleMedium,
+                  const SectionHeader(
+                    title: 'Push devices',
+                    subtitle:
+                        'Devices that receive push notifications for your '
+                        'account. Removing a device stops its pushes.',
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Devices that receive push notifications for your '
-                    'account. Removing a device stops its pushes.',
-                    style: theme.textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 14),
                   if (_error != null)
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          children: [
-                            Text(_error!),
-                            const SizedBox(height: 12),
-                            FilledButton.icon(
-                              onPressed: _load,
-                              icon: const Icon(Icons.refresh),
-                              label: const Text('Retry'),
-                            ),
-                          ],
-                        ),
-                      ),
-                    )
+                    ErrorRetryCard(message: _error!, onRetry: _load)
                   else if (_devices.isEmpty)
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          children: [
-                            Icon(Icons.phonelink_off_outlined,
-                                size: 40, color: theme.colorScheme.outline),
-                            const SizedBox(height: 12),
-                            const Text('No devices registered.'),
-                            const SizedBox(height: 4),
-                            Text(
-                              'This build does not have push configured — '
-                              'device registration starts automatically '
-                              'once FCM is available.',
-                              style: theme.textTheme.bodySmall,
-                              textAlign: TextAlign.center,
+                    SurfaceCard(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 24,
+                        vertical: 34,
+                      ),
+                      child: Column(
+                        children: [
+                          Container(
+                            width: 56,
+                            height: 56,
+                            decoration: BoxDecoration(
+                              color: colors.surfaceSubtle,
+                              shape: BoxShape.circle,
                             ),
-                          ],
-                        ),
+                            child: Icon(
+                              Icons.phonelink_off_outlined,
+                              size: 28,
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          Text(
+                            'No devices registered.',
+                            style: theme.textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'This build does not have push configured — '
+                            'device registration starts automatically '
+                            'once FCM is available.',
+                            style: theme.textTheme.bodySmall,
+                            textAlign: TextAlign.center,
+                          ),
+                        ],
                       ),
                     )
                   else
-                    Card(
-                      clipBehavior: Clip.antiAlias,
-                      child: Column(
-                        children: [
-                          for (final device in _devices)
-                            ListTile(
-                              leading: Icon(
+                    for (final device in _devices) ...[
+                      SurfaceCard(
+                        padding: const EdgeInsets.all(14),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 44,
+                              height: 44,
+                              decoration: BoxDecoration(
+                                color: theme.colorScheme.primaryContainer,
+                                borderRadius: BorderRadius.circular(13),
+                              ),
+                              child: Icon(
                                 _iconForPlatform(device.platform),
+                                color: theme.colorScheme.primary,
                               ),
-                              title: Text(
-                                device.deviceName.isEmpty
-                                    ? 'Unnamed device'
-                                    : device.deviceName,
-                              ),
-                              subtitle: Column(
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  if ((device.tokenPreview ?? '')
-                                      .isNotEmpty)
-                                    Text(device.tokenPreview!),
                                   Text(
-                                    device.active == false
-                                        ? 'Inactive'
-                                        : 'Active',
-                                    style: TextStyle(
-                                      color: device.active == false
-                                          ? theme.colorScheme.error
-                                          : Colors.green.shade700,
-                                    ),
+                                    device.deviceName.isEmpty
+                                        ? 'Unnamed device'
+                                        : device.deviceName,
+                                    style: theme.textTheme.titleSmall,
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 6,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      if ((device.tokenPreview ?? '')
+                                          .isNotEmpty)
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 3,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: colors.surfaceSubtle,
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                          ),
+                                          child: Text(
+                                            device.tokenPreview!,
+                                            style: theme.textTheme.bodySmall
+                                                ?.copyWith(
+                                              fontFamily: 'monospace',
+                                              fontSize: 11,
+                                            ),
+                                          ),
+                                        ),
+                                      StatusPill(
+                                        label: device.active == false
+                                            ? 'Inactive'
+                                            : 'Active',
+                                        foreground: device.active == false
+                                            ? theme.colorScheme.error
+                                            : colors.successAccent,
+                                        background: device.active == false
+                                            ? theme.colorScheme.errorContainer
+                                            : colors.successSurface,
+                                      ),
+                                    ],
                                   ),
                                 ],
                               ),
-                              isThreeLine: true,
-                              trailing: _removing.contains(device.id)
-                                  ? const SizedBox(
-                                      width: 20,
-                                      height: 20,
-                                      child: CircularProgressIndicator(
-                                          strokeWidth: 2),
-                                    )
-                                  : IconButton(
-                                      tooltip: 'Remove device',
-                                      icon: const Icon(Icons.delete_outline),
-                                      onPressed: () => _remove(device),
-                                    ),
                             ),
-                        ],
+                            if (_removing.contains(device.id))
+                              const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            else
+                              IconButton(
+                                tooltip: 'Remove device',
+                                icon: const Icon(Icons.delete_outline_rounded),
+                                onPressed: () => _remove(device),
+                              ),
+                          ],
+                        ),
                       ),
-                    ),
+                      const SizedBox(height: 10),
+                    ],
                 ],
               ),
             ),
